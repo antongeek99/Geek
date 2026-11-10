@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Monster Fänger</title>
+<style>
+  :root {
+    --bg: #1b2333; --panel: #26314a; --text: #f4f1e8; --muted: #a9b3c9;
+    --accent: #ffcc4d; --danger: #ff6b6b; --ok: #6be38f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; touch-action: none; }
+  #app { display: flex; flex-direction: column; align-items: center; height: 100%; padding: 8px 16px; gap: 8px; }
+  header { display: flex; gap: 12px; align-items: center; width: 100%; max-width: 640px; flex-wrap: wrap; }
+  header h1 { font-size: 20px; margin: 0; flex: 1; letter-spacing: .5px; }
+  .stat { background: var(--panel); padding: 4px 10px; border-radius: 999px; font-size: 14px; }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; padding: 10px 14px;
+    background: var(--panel); color: var(--text); box-shadow: 0 3px 0 #0006; }
+  button:active { transform: translateY(2px); box-shadow: 0 1px 0 #0006; }
+  button:disabled { opacity: .45; cursor: default; }
+  #wrap { position: relative; width: 100%; max-width: 640px; aspect-ratio: 4 / 3; }
+  canvas { width: 100%; height: 100%; image-rendering: pixelated; border-radius: 12px; display: block; background: #000; }
+  #msg { width: 100%; max-width: 640px; min-height: 44px; background: var(--panel); border-radius: 10px; padding: 10px 14px; font-size: 15px; }
+  #pad { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 48px); gap: 6px; }
+  #pad button { padding: 0; font-size: 22px; }
+  @media (hover: hover) and (pointer: fine) { #pad { display: none; } }
+
+  /* Battle overlay */
+  #battle { position: absolute; inset: 0; border-radius: 12px; display: none; flex-direction: column;
+    background: linear-gradient(#9fd8ff 0 55%, #7cc56a 55% 100%); overflow: hidden; }
+  #battle.on { display: flex; }
+  #battle .info { position: absolute; top: 4%; left: 4%; background: #fffbe9; color: #222; padding: 6px 12px;
+    border-radius: 10px; box-shadow: 0 3px 0 #0003; font-weight: 600; }
+  #battle .info small { display: block; font-weight: 400; color: #555; }
+  #foe { position: absolute; left: 50%; top: 18%; width: 34%; transform: translateX(-50%); transition: transform .3s, opacity .3s; }
+  #foe.shadow::after { content: ""; }
+  #ground { position: absolute; left: 50%; top: 52%; width: 40%; height: 9%; transform: translateX(-50%);
+    background: #0002; border-radius: 50%; }
+  #ball { position: absolute; width: 9%; aspect-ratio: 1; left: 10%; top: 80%; display: none; }
+  #actions { position: absolute; bottom: 3%; left: 3%; right: 3%; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  #actions button { background: #fffbe9; color: #222; padding: 8px 4px; font-size: 14px; }
+  .wobble { animation: wob .45s ease-in-out; }
+  @keyframes wob { 0%,100% { transform: rotate(0) } 25% { transform: rotate(-25deg) } 75% { transform: rotate(25deg) } }
+  .appear { animation: pop .5s ease-out; }
+  @keyframes pop { from { transform: translateX(-50%) scale(.2); opacity: 0 } to { transform: translateX(-50%) scale(1); opacity: 1 } }
+  .stars { position: absolute; inset: 0; pointer-events: none; }
+
+  /* Dex */
+  #dex { position: fixed; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  #dex.on { display: flex; }
+  #dex .box { background: var(--panel); border-radius: 14px; width: 100%; max-width: 640px; max-height: 90vh; overflow: auto; padding: 16px; }
+  #dex h2 { margin: 0 0 4px; }
+  #dexGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin: 12px 0; }
+  .card { background: #1b2333; border-radius: 10px; padding: 8px; text-align: center; font-size: 13px; }
+  .card svg { width: 80px; height: 80px; }
+  .card.unknown svg { filter: brightness(0) opacity(.35); }
+  .card b { display: block; font-size: 14px; }
+  .rar { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Monster Fänger</h1>
+    <span class="stat">Bälle: <b id="balls">10</b></span>
+    <span class="stat">Beeren: <b id="berries">3</b></span>
+    <button id="dexBtn">Sammlung <span id="dexCount">0</span>/12</button>
+  </header>
+
+  <div id="wrap">
+    <canvas id="map" width="640" height="480"></canvas>
+    <div id="battle">
+      <div class="info"><span id="foeName"></span> <span id="foeLv"></span><small id="foeType"></small></div>
+      <div id="ground"></div>
+      <div id="foe"></div>
+      <svg id="ball" viewBox="0 0 40 40"></svg>
+      <div id="actions">
+        <button id="aBall">Ball werfen</button>
+        <button id="aBerry">Beere</button>
+        <button id="aRock">Erschrecken</button>
+        <button id="aRun">Fliehen</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="msg">Willkommen! Lauf mit den Pfeiltasten (oder WASD) durchs hohe Gras, um wilde Monster zu finden.</div>
+
+  <div id="pad">
+    <span></span><button data-d="up">▲</button><span></span>
+    <button data-d="left">◀</button><button data-d="down">▼</button><button data-d="right">▶</button>
+  </div>
+</div>
+
+<div id="dex">
+  <div class="box">
+    <h2>Deine Sammlung</h2>
+    <div class="rar">Gefangene Monster leuchten in Farbe. Fange alle 12!</div>
+    <div id="dexGrid"></div>
+    <button id="dexClose">Schließen</button>
+    <button id="resetBtn" style="float:right;background:#5a2a33">Spielstand löschen</button>
+  </div>
+</div>
+
+<script>
+// ---------- Monster-Daten (eigene Kreaturen) ----------
+const MONSTERS = [
+  { id: 0, name: "Flämmli",   type: "Feuer",   zone: "grass",  rarity: 2, catch: .45, flee: .15, color: "#ff7a3d", belly: "#ffd29a", shape: "fox" },
+  { id: 1, name: "Blubbo",    type: "Wasser",  zone: "shore",  rarity: 1, catch: .55, flee: .10, color: "#4aa8ff", belly: "#bfe3ff", shape: "blob" },
+  { id: 2, name: "Blattkeim", type: "Pflanze", zone: "grass",  rarity: 1, catch: .60, flee: .08, color: "#5cc96b", belly: "#d4f5c9", shape: "sprout" },
+  { id: 3, name: "Zitterzahn",type: "Blitz",   zone: "grass",  rarity: 2, catch: .40, flee: .20, color: "#ffd83d", belly: "#fff3b8", shape: "mouse" },
+  { id: 4, name: "Kieselkopf",type: "Stein",   zone: "forest", rarity: 1, catch: .55, flee: .05, color: "#9a8f80", belly: "#d6cfc4", shape: "rock" },
+  { id: 5, name: "Nebelchen", type: "Geist",   zone: "forest", rarity: 3, catch: .25, flee: .25, color: "#9b7bdc", belly: "#e2d6ff", shape: "ghost" },
+  { id: 6, name: "Frostflöck",type: "Eis",     zone: "snow",   rarity: 2, catch: .40, flee: .15, color: "#9fe6ff", belly: "#ffffff", shape: "blob" },
+  { id: 7, name: "Wirbelfink",type: "Flug",    zone: "grass",  rarity: 1, catch: .50, flee: .22, color: "#5fd0c4", belly: "#f6f0d0", shape: "bird" },
+  { id: 8, name: "Pilzbold",  type: "Pflanze", zone: "forest", rarity: 2, catch: .45, flee: .10, color: "#e0524f", belly: "#fff1e0", shape: "mushroom" },
+  { id: 9, name: "Muschelin", type: "Wasser",  zone: "shore",  rarity: 2, catch: .40, flee: .12, color: "#ff9ec7", belly: "#ffe3ef", shape: "rock" },
+  { id:10, name: "Schneeohr", type: "Eis",     zone: "snow",   rarity: 3, catch: .30, flee: .20, color: "#e9f3ff", belly: "#b7d3ff", shape: "fox" },
+  { id:11, name: "Glutdrako", type: "Drache",  zone: "any",    rarity: 4, catch: .12, flee: .30, color: "#c23b4a", belly: "#ffb35c", shape: "dragon" },
+];
+const RARITY_NAMES = ["", "Häufig", "Mittel", "Selten", "Legendär"];
+
+// ---------- Monster-Grafik (SVG) ----------
+function monsterSVG(m, shiny = false) {
+  const c = shiny ? shift(m.color) : m.color, b = m.belly;
+  const eyes = (y = 52, gap = 12, cx = 50) => `
+    <circle cx="${cx-gap}" cy="${y}" r="5" fill="#222"/><circle cx="${cx+gap}" cy="${y}" r="5" fill="#222"/>
+    <circle cx="${cx-gap+1.5}" cy="${y-1.5}" r="1.6" fill="#fff"/><circle cx="${cx+gap+1.5}" cy="${y-1.5}" r="1.6" fill="#fff"/>`;
+  const cheeks = `<circle cx="32" cy="62" r="4" fill="#ff8aa0" opacity=".6"/><circle cx="68" cy="62" r="4" fill="#ff8aa0" opacity=".6"/>`;
+  const mouth = `<path d="M45 64 Q50 69 55 64" stroke="#222" stroke-width="2" fill="none" stroke-linecap="round"/>`;
+  let body = "";
+  switch (m.shape) {
+    case "fox": body = `
+      <path d="M78 70 Q98 60 92 38 Q86 58 70 62Z" fill="${c}"/>
+      <path d="M28 40 L22 12 L42 30Z" fill="${c}"/><path d="M72 40 L78 12 L58 30Z" fill="${c}"/>
+      <path d="M29 34 L26 20 L37 30Z" fill="${b}"/><path d="M71 34 L74 20 L63 30Z" fill="${b}"/>
+      <ellipse cx="50" cy="56" rx="28" ry="26" fill="${c}"/><ellipse cx="50" cy="68" rx="16" ry="12" fill="${b}"/>
+      <ellipse cx="38" cy="84" rx="7" ry="5" fill="${c}"/><ellipse cx="62" cy="84" rx="7" ry="5" fill="${c}"/>`; break;
+    case "blob": body = `
+      <path d="M18 78 Q14 40 50 30 Q86 40 82 78 Q66 88 50 82 Q34 88 18 78Z" fill="${c}"/>
+      <path d="M50 30 Q46 18 54 12 Q52 22 58 28Z" fill="${c}"/>
+      <ellipse cx="50" cy="70" rx="18" ry="10" fill="${b}" opacity=".8"/>`; break;
+    case "sprout": body = `
+      <path d="M50 30 Q40 6 20 12 Q30 30 50 30Z" fill="#3fa34d"/><path d="M50 30 Q60 4 82 10 Q72 30 50 30Z" fill="#4dbb5b"/>
+      <rect x="48" y="24" width="4" height="10" fill="#3a8a44"/>
+      <circle cx="50" cy="58" r="26" fill="${c}"/><ellipse cx="50" cy="68" rx="14" ry="10" fill="${b}"/>
+      <ellipse cx="36" cy="84" rx="6" ry="4" fill="${c}"/><ellipse cx="64" cy="84" rx="6" ry="4" fill="${c}"/>`; break;
+    case "mouse": body = `
+      <path d="M76 72 L90 62 L84 56 L96 44" stroke="${c}" stroke-width="5" fill="none" stroke-linejoin="round"/>
+      <circle cx="26" cy="32" r="12" fill="${c}"/><circle cx="74" cy="32" r="12" fill="${c}"/>
+      <circle cx="26" cy="32" r="6" fill="${b}"/><circle cx="74" cy="32" r="6" fill="${b}"/>
+      <ellipse cx="50" cy="58" rx="27" ry="25" fill="${c}"/><ellipse cx="50" cy="68" rx="14" ry="11" fill="${b}"/>
+      <path d="M44 38 L52 44 L47 46 L56 52" stroke="#c98a00" stroke-width="2" fill="none"/>`; break;
+    case "rock": body = `
+      <path d="M16 80 L22 44 L40 26 L64 24 L82 42 L86 80Z" fill="${c}"/>
+      <path d="M30 40 L40 34 M66 36 L72 44 M24 70 L32 66" stroke="#0003" stroke-width="3"/>
+      <ellipse cx="50" cy="72" rx="20" ry="8" fill="${b}" opacity=".7"/>`; break;
+    case "ghost": body = `
+      <path d="M22 86 L22 50 Q22 20 50 20 Q78 20 78 50 L78 86 L68 78 L59 86 L50 78 L41 86 L32 78Z" fill="${c}" opacity=".92"/>
+      <path d="M22 54 Q10 50 8 40 Q18 46 24 44Z M78 54 Q90 50 92 40 Q82 46 76 44Z" fill="${c}"/>`; break;
+    case "bird": body = `
+      <path d="M22 56 Q4 44 10 30 Q22 44 32 48Z" fill="${c}"/><path d="M78 56 Q96 44 90 30 Q78 44 68 48Z" fill="${c}"/>
+      <path d="M50 26 Q44 12 52 8 Q50 18 58 22Z" fill="${b}"/>
+      <ellipse cx="50" cy="56" rx="26" ry="27" fill="${c}"/><ellipse cx="50" cy="68" rx="15" ry="12" fill="${b}"/>
+      <path d="M44 84 L42 92 M56 84 L58 92" stroke="#e09a2a" stroke-width="3"/>`; break;
+    case "mushroom": body = `
+      <path d="M12 46 Q14 14 50 12 Q86 14 88 46Z" fill="${c}"/>
+      <circle cx="32" cy="28" r="6" fill="#fff"/><circle cx="58" cy="22" r="5" fill="#fff"/><circle cx="74" cy="36" r="5" fill="#fff"/>
+      <rect x="28" y="44" width="44" height="40" rx="16" fill="${b}"/>`; break;
+    case "dragon": body = `
+      <path d="M24 50 Q2 30 10 14 Q20 34 36 40Z" fill="${shift(c,-30)}"/><path d="M76 50 Q98 30 90 14 Q80 34 64 40Z" fill="${shift(c,-30)}"/>
+      <path d="M34 30 L30 14 L42 26Z M66 30 L70 14 L58 26Z" fill="#ffe08a"/>
+      <path d="M76 76 Q96 80 94 62 L86 70Z" fill="${c}"/>
+      <ellipse cx="50" cy="56" rx="27" ry="27" fill="${c}"/><ellipse cx="50" cy="68" rx="15" ry="13" fill="${b}"/>
+      <path d="M44 66 L44 70 M56 66 L56 70" stroke="#fff" stroke-width="2"/>`; break;
+  }
+  const face = m.shape === "mushroom" ? eyes(60, 10) + mouth.replace(/64/g, 70).replace("69", "75") :
+               m.shape === "rock" ? eyes(54, 14) + `<path d="M42 64 L58 64" stroke="#222" stroke-width="2"/>` :
+               eyes() + cheeks + mouth;
+  return `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">${body}${face}
+    ${shiny ? `<text x="84" y="18" font-size="16">✨</text>` : ""}</svg>`;
+}
+function shift(hex, amt = 60) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  if (amt === 60) [r, g, b] = [b, r, g]; // Farbtausch für Schimmer-Varianten
+  else [r, g, b] = [r + amt, g + amt, b + amt].map(v => Math.max(0, Math.min(255, v)));
+  return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+}
+const BALL_SVG = `<circle cx="20" cy="20" r="18" fill="#fff" stroke="#222" stroke-width="2"/>
+  <path d="M2 20 A18 18 0 0 1 38 20Z" fill="#3d7bff" stroke="#222" stroke-width="2"/>
+  <circle cx="20" cy="20" r="5" fill="#fff" stroke="#222" stroke-width="2"/>`;
+
+// ---------- Karte ----------
+// . Weg  , Gras  " hohes Gras  T Baum  F Waldgras  ~ Wasser  : Strand  * Schnee  S Schneegras  H Laden  B Kiste  R Fels
+const MAP = [
+  "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+  "T******SSSS*****T,,,,,,\"\"\"\"\"\"T",
+  "T**SSSS**SSSS***T,,,,,,\"\"\"\"\"\"T",
+  "T**SSSS**SSSS**B..,,,,,\"\"\"\"\",T",
+  "T****************.,,,,,,,,,,,T",
+  "TR***SSSS*******..,,,,R,,,,,,T",
+  "T,,,,,,,,,,,,,,,..,,,,,,,,,,,T",
+  "T,\"\"\"\"\"\",,,,,H...........,,,,T",
+  "T,\"\"\"\"\"\",,,,,......,,,,.,,,,,T",
+  "T,\"\"\"\"\"\",,,,,,,,..,,,,,.,,,,,T",
+  "T,,,,,,,,,,,,,,,..,TTTT.TTTTTT",
+  "T~~~~~::::,,,,,,..,TFFFF.FFFFT",
+  "T~~~~~~:::,,,R,,..,TFFFFFFFFFT",
+  "T~~~~~~~::,,,,,,..TTFFTFFFBFFT",
+  "T~~~~~~~::::::,,..FFFFFFFFFFFT",
+  "T~~~~~~~~~~:::,,..FFTFFFFTFFFT",
+  "T~~~~~~~~~~~::.....FFFFFFFFFFT",
+  "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+];
+const W = MAP[0].length, H = MAP.length, TS = 32;
+const SOLID = new Set(["T", "~", "R"]);
+const ENCOUNTER = { '"': "grass", F: "forest", S: "snow", ":": "shore" };
+
+// ---------- Spielzustand ----------
+const SAVE_KEY = "monsterfaenger-save-v1";
+let state = { x: 15, y: 8, dir: "down", balls: 10, berries: 3, caught: {}, seen: {}, chests: {} };
+try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s) state = Object.assign(state, s); } catch {}
+function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch {} }
+
+const $ = id => document.getElementById(id);
+const cv = $("map"), ctx = cv.getContext("2d");
+let inBattle = false, busy = false, step = 0, anim = 0, cam = { x: 0, y: 0 };
+
+function say(t) { $("msg").innerHTML = t; }
+function hud() {
+  $("balls").textContent = state.balls; $("berries").textContent = state.berries;
+  $("dexCount").textContent = Object.keys(state.caught).length;
+}
+
+// ---------- Zeichnen der Karte ----------
+function drawTile(ch, px, py, tx, ty) {
+  const t = anim / 30;
+  const base = { ".": "#d9c08a", ",": "#7fcf6a", '"': "#5fb84f", T: "#5fb84f", F: "#3e8a45", "~": "#3b8fe0",
+    ":": "#f0dca0", "*": "#eef5ff", S: "#dce9f8", H: "#7fcf6a", B: "#d9c08a", R: "#7fcf6a" }[ch] || "#000";
+  ctx.fillStyle = base; ctx.fillRect(px, py, TS, TS);
+  if (ch === ",") { ctx.fillStyle = "#6fbf5c"; ctx.fillRect(px + 6, py + 8, 2, 4); ctx.fillRect(px + 22, py + 20, 2, 4); }
+  if (ch === '"' || ch === "S" || ch === "F") {
+    const col = ch === '"' ? "#3f9a3a" : ch === "S" ? "#a9c6e8" : "#2a6b32";
+    ctx.fillStyle = col;
+    for (let i = 0; i < 4; i++) {
+      const sway = Math.sin(t + tx + i) * 1.5;
+      const gx = px + 4 + (i % 2) * 14, gy = py + 6 + Math.floor(i / 2) * 14;
+      ctx.beginPath(); ctx.moveTo(gx, gy + 12); ctx.lineTo(gx + 3 + sway, gy); ctx.lineTo(gx + 6, gy + 12);
+      ctx.moveTo(gx + 5, gy + 12); ctx.lineTo(gx + 9 + sway, gy + 2); ctx.lineTo(gx + 11, gy + 12); ctx.fill();
+    }
+  }
+  if (ch === "T") {
+    ctx.fillStyle = "#6b4a2b"; ctx.fillRect(px + 13, py + 20, 6, 10);
+    ctx.fillStyle = "#2e7d3a"; ctx.beginPath(); ctx.arc(px + 16, py + 14, 13, 0, 7); ctx.fill();
+    ctx.fillStyle = "#3d9a48"; ctx.beginPath(); ctx.arc(px + 12, py + 10, 6, 0, 7); ctx.fill();
+  }
+  if (ch === "~") {
+    ctx.strokeStyle = "#8cc8ff"; ctx.lineWidth = 2; ctx.beginPath();
+    const o = Math.sin(t + tx * .7 + ty) * 3;
+    ctx.moveTo(px + 4 + o, py + 12); ctx.quadraticCurveTo(px + 10 + o, py + 8, px + 16 + o, py + 12); ctx.stroke();
+  }
+  if (ch === "R") {
+    ctx.fillStyle = "#8a8378"; ctx.beginPath(); ctx.ellipse(px + 16, py + 18, 13, 11, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = "#a8a197"; ctx.beginPath(); ctx.ellipse(px + 12, py + 14, 5, 4, 0, 0, 7); ctx.fill();
+  }
+  if (ch === "H") {
+    ctx.fillStyle = "#f3e6cf"; ctx.fillRect(px + 2, py + 12, 28, 20);
+    ctx.fillStyle = "#d9463f"; ctx.beginPath(); ctx.moveTo(px - 2, py + 14); ctx.lineTo(px + 16, py); ctx.lineTo(px + 34, py + 14); ctx.fill();
+    ctx.fillStyle = "#6b4a2b"; ctx.fillRect(px + 12, py + 20, 8, 12);
+    ctx.fillStyle = "#3d7bff"; ctx.fillRect(px + 4, py + 16, 6, 5); ctx.fillRect(px + 22, py + 16, 6, 5);
+  }
+  if (ch === "B") {
+    const open = state.chests[tx + "," + ty];
+    ctx.fillStyle = open ? "#7a5a3a" : "#b5793a"; ctx.fillRect(px + 6, py + 12, 20, 14);
+    ctx.fillStyle = "#ffcc4d"; ctx.fillRect(px + 14, py + 16, 4, 5);
+    if (!open && Math.sin(t * 2) > .6) { ctx.fillStyle = "#fff"; ctx.fillRect(px + 24, py + 8, 3, 3); }
+  }
+}
+function drawPlayer(px, py) {
+  const bob = step % 2 ? 1 : 0;
+  ctx.fillStyle = "#0003"; ctx.beginPath(); ctx.ellipse(px + 16, py + 29, 9, 3, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#2d4fa8"; ctx.fillRect(px + 10, py + 20 - bob, 12, 8);          // Hose
+  ctx.fillStyle = "#e8433b"; ctx.fillRect(px + 9, py + 12 - bob, 14, 10);          // Jacke
+  ctx.fillStyle = "#ffd7b0"; ctx.fillRect(px + 10, py + 4 - bob, 12, 9);           // Gesicht
+  ctx.fillStyle = "#e8433b"; ctx.fillRect(px + 8, py + 2 - bob, 16, 4);            // Kappe
+  if (state.dir === "down") { ctx.fillRect(px + 10, py + 6 - bob, 12, 2); ctx.fillStyle = "#222";
+    ctx.fillRect(px + 12, py + 8 - bob, 2, 2); ctx.fillRect(px + 18, py + 8 - bob, 2, 2); }
+  if (state.dir === "left") { ctx.fillRect(px + 4, py + 5 - bob, 6, 2); ctx.fillStyle = "#222"; ctx.fillRect(px + 11, py + 8 - bob, 2, 2); }
+  if (state.dir === "right") { ctx.fillRect(px + 22, py + 5 - bob, 6, 2); ctx.fillStyle = "#222"; ctx.fillRect(px + 19, py + 8 - bob, 2, 2); }
+  if (state.dir === "up") { ctx.fillStyle = "#6b3e1f"; ctx.fillRect(px + 10, py + 6 - bob, 12, 6); }
+}
+function render() {
+  anim++;
+  const vw = cv.width / TS, vh = cv.height / TS;
+  const tx = Math.max(0, Math.min(W - vw, state.x - vw / 2 + .5));
+  const ty = Math.max(0, Math.min(H - vh, state.y - vh / 2 + .5));
+  cam.x += (tx - cam.x) * .25; cam.y += (ty - cam.y) * .25;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cv.width, cv.height);
+  const sx = Math.floor(cam.x), sy = Math.floor(cam.y);
+  for (let y = sy; y < Math.min(H, sy + vh + 2); y++)
+    for (let x = sx; x < Math.min(W, sx + vw + 2); x++)
+      drawTile(MAP[y][x], Math.round((x - cam.x) * TS), Math.round((y - cam.y) * TS), x, y);
+  drawPlayer(Math.round((state.x - cam.x) * TS), Math.round((state.y - cam.y) * TS));
+  requestAnimationFrame(render);
+}
+
+// ---------- Bewegung ----------
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+let lastMove = 0;
+function move(d) {
+  if (inBattle || busy) return;
+  const now = performance.now(); if (now - lastMove < 120) return; lastMove = now;
+  state.dir = d;
+  const nx = state.x + DIRS[d][0], ny = state.y + DIRS[d][1];
+  const ch = MAP[ny]?.[nx]; if (!ch || SOLID.has(ch)) return;
+  state.x = nx; state.y = ny; step++;
+  if (ch === "H") {
+    state.balls = Math.max(state.balls, 15); state.berries = Math.max(state.berries, 5);
+    say("🏠 Im Laden wurden deine Vorräte aufgefüllt: 15 Bälle und 5 Beeren!"); hud(); save(); return;
+  }
+  if (ch === "B") {
+    const k = nx + "," + ny;
+    if (!state.chests[k]) { state.chests[k] = true; state.balls += 5; state.berries += 2;
+      say("📦 Eine Kiste! Du findest 5 Bälle und 2 Beeren."); hud(); }
+  }
+  const zone = ENCOUNTER[ch];
+  if (zone && Math.random() < .14) startBattle(zone);
+  save();
+}
+const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", w: "up", s: "down", a: "left", d: "right" };
+const held = new Set();
+addEventListener("keydown", e => {
+  const d = KEYS[e.key] || KEYS[e.key.toLowerCase?.()];
+  if (d) { e.preventDefault(); held.add(d); move(d); }
+  if (inBattle && !busy) {
+    if (e.key === "1") $("aBall").click(); if (e.key === "2") $("aBerry").click();
+    if (e.key === "3") $("aRock").click(); if (e.key === "4") $("aRun").click();
+  }
+});
+addEventListener("keyup", e => held.delete(KEYS[e.key] || KEYS[e.key.toLowerCase?.()]));
+setInterval(() => { const d = [...held].pop(); if (d) move(d); }, 140);
+document.querySelectorAll("#pad button").forEach(b => {
+  const d = b.dataset.d;
+  b.addEventListener("pointerdown", e => { e.preventDefault(); held.add(d); move(d); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, () => held.delete(d)));
+});
+
+// ---------- Kampf / Fangen ----------
+let foe = null;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function pickMonster(zone) {
+  const pool = MONSTERS.filter(m => m.zone === zone || m.zone === "any");
+  const weights = pool.map(m => [0, 10, 5, 2, .4][m.rarity]);
+  let r = Math.random() * weights.reduce((a, b) => a + b);
+  for (let i = 0; i < pool.length; i++) { r -= weights[i]; if (r <= 0) return pool[i]; }
+  return pool[0];
+}
+function startBattle(zone) {
+  held.clear();
+  const m = pickMonster(zone);
+  foe = { m, lv: 2 + Math.floor(Math.random() * 12), mood: 1, angry: 0, shiny: Math.random() < 1 / 64 };
+  state.seen[m.id] = true;
+  inBattle = true; busy = false;
+  $("foeName").textContent = (foe.shiny ? "✨ " : "") + m.name;
+  $("foeLv").textContent = "Lv. " + foe.lv;
+  $("foeType").textContent = m.type + " · " + RARITY_NAMES[m.rarity];
+  const el = $("foe"); el.innerHTML = monsterSVG(m, foe.shiny);
+  el.style.opacity = 1; el.classList.remove("appear"); void el.offsetWidth; el.classList.add("appear");
+  $("ball").style.display = "none";
+  $("battle").classList.add("on");
+  say(`Ein wildes <b>${m.name}</b> ist erschienen!${foe.shiny ? " Es schimmert ganz besonders! ✨" : ""} Was tust du? (Tasten 1–4)`);
+  updateButtons();
+}
+function updateButtons() {
+  $("aBall").disabled = busy || state.balls <= 0;
+  $("aBerry").disabled = busy || state.berries <= 0;
+  $("aRock").disabled = busy; $("aRun").disabled = busy;
+}
+function endBattle(text) {
+  inBattle = false; busy = false; foe = null;
+  $("battle").classList.remove("on");
+  say(text); hud(); save();
+}
+async function foeTurn() {
+  // Nach jeder Aktion kann das Monster fliehen
+  const flee = foe.m.flee * (1 + foe.angry * .8) / foe.mood;
+  if (Math.random() < flee) {
+    const el = $("foe"); el.style.opacity = 0; await sleep(400);
+    endBattle(`Oh nein! ${foe.m.name} ist geflohen...`); return;
+  }
+  busy = false; updateButtons();
+}
+$("aBall").onclick = async () => {
+  if (busy || state.balls <= 0) return;
+  busy = true; updateButtons(); state.balls--; hud();
+  const ball = $("ball"), el = $("foe");
+  ball.innerHTML = BALL_SVG; ball.style.display = "block";
+  say("Du wirfst einen Ball!");
+  // Flugbahn
+  const start = performance.now(), dur = 550;
+  await new Promise(res => {
+    (function fly(t) {
+      const p = Math.min(1, (t - start) / dur);
+      ball.style.left = (10 + p * 35.5) + "%";
+      ball.style.top = (80 - Math.sin(p * Math.PI) * 55 - p * 50 + p * 4) + "%";
+      ball.style.transform = `rotate(${p * 720}deg)`;
+      p < 1 ? requestAnimationFrame(fly) : res();
+    })(start);
+  });
+  el.style.opacity = 0; await sleep(250);
+  ball.style.transition = "top .3s ease-in"; ball.style.top = "44%"; await sleep(350); ball.style.transition = "";
+  // Fangchance berechnen
+  const lvMod = 1 - foe.lv / 40;
+  const chance = Math.min(.95, foe.m.catch * foe.mood * lvMod * (foe.angry ? 1.35 : 1));
+  const perShake = Math.pow(chance, 1 / 3);
+  let shakes = 0;
+  for (let i = 0; i < 3; i++) {
+    say("." .repeat(i + 1));
+    ball.classList.remove("wobble"); void ball.offsetWidth; ball.classList.add("wobble");
+    await sleep(700);
+    if (Math.random() < perShake) shakes++; else break;
+  }
+  if (shakes === 3) {
+    const m = foe.m, first = !state.caught[m.id];
+    state.caught[m.id] = (state.caught[m.id] || 0) + 1;
+    if (foe.shiny) state.caught["s" + m.id] = true;
+    ball.style.filter = "drop-shadow(0 0 8px #ffeb7a)";
+    say(`🎉 Geschafft! <b>${m.name}</b> wurde gefangen!${first ? " Neu in deiner Sammlung!" : ""}`);
+    await sleep(1400); ball.style.filter = "";
+    const total = Object.keys(state.caught).filter(k => !k.startsWith("s")).length;
+    endBattle(`🎉 ${m.name} gefangen! (${total}/${MONSTERS.length} in der Sammlung)` +
+      (total === MONSTERS.length && first ? " 🏆 Du hast ALLE Monster gefangen!" : ""));
+  } else {
+    ball.style.display = "none"; el.style.opacity = 1;
+    say(["Mist! Es ist wieder ausgebrochen!", "Argh! Fast hättest du es gehabt!", "Sooo knapp!"][shakes]);
+    await sleep(900);
+    await foeTurn();
+  }
+};
+$("aBerry").onclick = async () => {
+  if (busy || state.berries <= 0) return;
+  busy = true; updateButtons(); state.berries--; hud();
+  foe.mood = Math.min(2.2, foe.mood + .4); foe.angry = 0;
+  say(`Du wirfst eine Beere. ${foe.m.name} frisst sie genüsslich – es wird zutraulicher!`);
+  await sleep(1200); await foeTurn();
+};
+$("aRock").onclick = async () => {
+  if (busy) return;
+  busy = true; updateButtons();
+  foe.angry = Math.min(2, foe.angry + 1); foe.mood = Math.max(.6, foe.mood - .2);
+  const el = $("foe"); el.style.transform = "translateX(-50%) scale(1.15)"; await sleep(200); el.style.transform = "";
+  say(`Du klatschst laut! ${foe.m.name} ist erschrocken – leichter zu fangen, aber es flieht eher!`);
+  await sleep(1200); await foeTurn();
+};
+$("aRun").onclick = () => { if (!busy) endBattle("Du bist sicher entkommen."); };
+
+// ---------- Sammlung ----------
+function openDex() {
+  $("dexGrid").innerHTML = MONSTERS.map(m => {
+    const got = state.caught[m.id], seen = state.seen[m.id];
+    return `<div class="card ${got ? "" : "unknown"}">${monsterSVG(m, !!state.caught["s" + m.id])}
+      <b>${got || seen ? m.name : "???"}</b>
+      <span class="rar">${got ? `${m.type} · ${RARITY_NAMES[m.rarity]} · ×${got}` : seen ? "gesehen" : "unbekannt"}</span>
+      ${got ? "" : `<div class="rar">Fundort: ${{ grass: "Hohes Gras", forest: "Wald", snow: "Schneefeld", shore: "Strand", any: "überall (sehr selten)" }[m.zone]}</div>`}
+    </div>`;
+  }).join("");
+  $("dex").classList.add("on");
+}
+$("dexBtn").onclick = openDex;
+$("dexClose").onclick = () => $("dex").classList.remove("on");
+$("resetBtn").onclick = () => {
+  if (confirm("Wirklich alles löschen und neu anfangen?")) { try { localStorage.removeItem(SAVE_KEY); } catch {} location.reload(); }
+};
+
+hud();
+cam.x = Math.max(0, state.x - 10); cam.y = Math.max(0, state.y - 7);
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
